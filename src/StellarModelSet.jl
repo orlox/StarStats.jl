@@ -306,17 +306,25 @@ function refine_model_set_bad_resolution(model_set::StellarModelSet)
     models = model_set.models
     metric = model_set.metric
 
+    suggested_sims_models = suggested_sims[:models]
+    suggested_sims_simplex_id = suggested_sims[:simplex_id]
+    suggested_sims_difference = suggested_sims[:difference]
+    suggested_sims_distance_between_eeps = suggested_sims[:distance_between_eeps]
     for i in eachindex(simplexes)
         if can_interpolate[i] == 1
             simplex = simplexes[i]
             df = StarStats.length_between_EEPs(simplex, models, metric)
             
             idx_end = idx+length(df.difference)-1
+            suggested_sims_models[idx:idx_end] = df.model_pair
+            suggested_sims_simplex_id[idx:idx_end] .= simplex.id
+            suggested_sims_difference[idx:idx_end] = df.difference
+            suggested_sims_distance_between_eeps[idx:idx_end] = df.distance_between_eeps
 
-            suggested_sims[:models][idx:idx_end] = df.model_pair
-            suggested_sims[:simplex_id][idx:idx_end] .= simplex.id
-            suggested_sims[:difference][idx:idx_end] = df.difference
-            suggested_sims[:distance_between_eeps][idx:idx_end] = df.distance_between_eeps
+            #suggested_sims[:models][idx:idx_end] = df.model_pair
+            #suggested_sims[:simplex_id][idx:idx_end] .= simplex.id
+            #suggested_sims[:difference][idx:idx_end] = df.difference
+            #suggested_sims[:distance_between_eeps][idx:idx_end] = df.distance_between_eeps
             
             idx = idx_end+1
         end

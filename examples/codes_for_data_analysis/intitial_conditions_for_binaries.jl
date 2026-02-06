@@ -27,9 +27,9 @@ function get_subfolders(path::String)
     return subfolders
 end
 
-name_list = get_subfolders("../../condor_outputs/100models/results")
+name_list = get_subfolders("../condor_outputs/100models/results")
 
-path_constructor = x-> "../../condor_outputs/100models/results/$(x[1])_$(x[2])/LOGS1/history.data"
+path_constructor = x-> "../condor_outputs/100models/results/$(x[1])_$(x[2])/LOGS1/history.data"
 
 
 inputs = Matrix{String}(undef,2, length(name_list))
@@ -134,7 +134,7 @@ end
 ##
 metric = StarStats.EuclideanMetric()
 ##
-model_set = StellarModelSet(inputs, [:q, :logP], path_constructor, binary_dataframe_loader, compute_distance_and_EEPs_binaries!, metric);
+model_set = StarStats.StellarModelSet(inputs, [:q, :logP], path_constructor, binary_dataframe_loader, compute_distance_and_EEPs_binaries!, metric);
 
 ##
 suggest_ref_failed = StarStats.refine_model_set_failed_interpolation(model_set)

@@ -1,5 +1,3 @@
-
-using StarStats
 using CairoMakie
 using Random
 using CSV

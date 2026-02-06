@@ -1,3 +1,4 @@
+
 function particle_in_box(x_0, y_0, vx_0, vy_0; max_steps=5_000, max_dt=0.1, min_dt =1e-4,friction_coeff=0.5, stop_velocity=0.1)
     x = zeros(max_steps)
     y = zeros(max_steps)
@@ -94,8 +95,6 @@ function particle_in_box(x_0, y_0, vx_0, vy_0; max_steps=5_000, max_dt=0.1, min_
 end
 
 ##
-
-using StarStats, DataFrames
 
 function ball_path_constructor(strings::Vector{String})
     try
@@ -209,26 +208,25 @@ function StarStats.dist(sim1::StarStats.SimulationData, sim2::StarStats.Simulati
 end
 ##
 
+#maybe this one can be faster
+
 function remove_duplicate_pairs_simple(mat; eps=1e-10)
-    unique_cols = []
+    digits = max(1, Int(round(log10(1/eps))))
+    n_rows = size(mat, 1)
+    
+    # Собираем уникальные индексы
+    unique_indices = Int[]
+    seen = Set{NTuple{n_rows, Float64}}()
     
     for i in 1:size(mat, 2)
-        col = mat[:, i]
-        is_duplicate = false
-        
-        for existing in unique_cols
-            if all(abs.(col - existing) .< eps)
-                is_duplicate = true
-                break
-            end
-        end
-        
-        if !is_duplicate
-            push!(unique_cols, col)
+        key = ntuple(j -> round(mat[j, i], digits=digits), n_rows)
+        if !in(key, seen)  
+            push!(unique_indices, i)
+            push!(seen, key)
         end
     end
     
-    return hcat(unique_cols...)
+    return mat[:, unique_indices]
 end
 
 function make_inputs(input_values,suggest_ref_failed_ball,suggest_extra_ref_ball)
@@ -250,7 +248,37 @@ function make_inputs(input_values,suggest_ref_failed_ball,suggest_extra_ref_ball
     end
     input_values_total = hcat(input_values, new_data)
     input_values_new = remove_duplicate_pairs_simple(input_values_total; eps=1e-10)
+ 
     return input_values_new
+end
+
+function make_inputs_only_bad_interp(input_values,suggest_ref_failed_ball)
+    n_failed = length(suggest_ref_failed_ball[:vx_i])
+    nsims = n_failed 
+
+    new_data = zeros(2, nsims)
+
+    for i in 1:n_failed
+        new_data[1, i] = suggest_ref_failed_ball[:vx_i][i]
+        new_data[2, i] = suggest_ref_failed_ball[:vy_i][i]
+    end
+
+  
+    input_values_total = hcat(input_values, new_data)
+    input_values_new = remove_duplicate_pairs_simple(input_values_total; eps=1e-10)
+ 
+    return input_values_new
+end
+
+function make_new_data_only_bad_interp(model_set_new)
+    
+    suggest_ref_failed_new= StarStats.refine_model_set_failed_interpolation(model_set_new)
+ 
+    df_new,evol_colors_new= array_of_colors(model_set_new)
+   
+
+    return suggest_ref_failed_new, df_new,evol_colors_new
+
 end
 
 function make_random_inputs(input_values_old,input_values_new)
@@ -271,7 +299,7 @@ function make_new_modelset(input_values)
         inputs[1,i] = string(input_values[1,i])
         inputs[2,i] = string(input_values[2,i])
     end
-    model_set_new = StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
+    model_set_new = StarStats.StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
     rm("sims", recursive=true)
 
     return model_set_new
@@ -327,8 +355,6 @@ function calculate_simplex_area(model_set)
     return good_area, bad_area
 end
 
-
-
 ##
 good_area_arr = zeros(Float64,0)
 bad_area_arr = zeros(Float64,0)
@@ -338,10 +364,10 @@ good_area_arr_random = zeros(Float64,0)
 bad_area_arr_random = zeros(Float64,0)
 number_of_input_values = zeros(0)
 number_of_input_values_evol = zeros(0)
-n_sims_max = 5
+n_sims_max =4
 max_res_level = 3 #+1 for 0 element
-for sim_number in 1:n_sims_max
-    nsims = 100000
+@time for sim_number in 1:n_sims_max
+    nsims = 50000
     # sample vx and vy, keep initial x and y fixed at 0.5
     input_values = rand(2,nsims)
     input_values = hcat(input_values, [0.00001, 0.00001])
@@ -354,7 +380,7 @@ for sim_number in 1:n_sims_max
     for i in eachindex(input_values)
         inputs[i] = string(input_values[i])
     end
-    model_set_ball = StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
+    model_set_ball = StarStats.StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
     rm("sims", recursive=true)
     suggest_ref_failed_ball = StarStats.refine_model_set_failed_interpolation(model_set_ball)
     suggest_ref_failed_diff_evol_ball = StarStats.refine_model_set_failed_interpolation_diff_evol(model_set_ball)
@@ -366,7 +392,6 @@ for sim_number in 1:n_sims_max
     #visualize_simplex_interpolant(ax, model_set_ball, model_set_ball.simplex_interpolant, suggest_ref_failed_diff_evol_ball,suggest_extra_ref_ball,df_ball )
     #save("sim_pics/testing_simpl_evol_level0_sim_number_1.png", fig)
     #fig
-
     suggest_ref_failed_old = suggest_ref_failed_ball
     suggest_extra_ref_old = suggest_extra_ref_ball
     input_values_old = input_values
@@ -436,11 +461,105 @@ for sim_number in 1:n_sims_max
         suggest_extra_ref_old_evol = suggest_extra_ref_new_evol
         input_values_old_evol = input_values_new_evol
 
-        input_values_old_random = input_values_new
+        input_values_old_random = input_values_new_random
         
     end
    
 end 
+#-------------------------ONLY BAD SIMPLEXES-------------------------------
+##
+
+good_area_arr = zeros(Float64,0)
+bad_area_arr = zeros(Float64,0)
+good_area_arr_evol = zeros(Float64,0)
+bad_area_arr_evol = zeros(Float64,0)
+good_area_arr_random = zeros(Float64,0)
+bad_area_arr_random = zeros(Float64,0)
+number_of_input_values = zeros(0)
+number_of_input_values_evol = zeros(0)
+n_sims_max = 4
+max_res_level = 3 #+1 for 0 element
+#Profile.Allocs.@profile 
+@time for sim_number in 1:n_sims_max
+    nsims = 10000
+    # sample vx and vy, keep initial x and y fixed at 0.5
+    input_values = rand(2,nsims)
+    input_values = hcat(input_values, [0.00001, 0.00001])
+    input_values = hcat(input_values, [0.00001, 0.99999])
+    input_values = hcat(input_values, [0.99999, 0.00001])
+    input_values = hcat(input_values, [0.99999, 0.99999])   
+    
+    inputs = Matrix{String}(undef,2,nsims+4)
+    input_names = [:vx_i, :vy_i]
+    for i in eachindex(input_values)
+        inputs[i] = string(input_values[i])
+    end
+    model_set_ball = StarStats.StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
+    rm("sims", recursive=true)
+    suggest_ref_failed_ball = StarStats.refine_model_set_failed_interpolation(model_set_ball)
+    suggest_ref_failed_diff_evol_ball = StarStats.refine_model_set_failed_interpolation_diff_evol(model_set_ball)
+    df_ball,evol_colors_ball = array_of_colors(model_set_ball)
+
+    suggest_ref_failed_old = suggest_ref_failed_ball
+    input_values_old = input_values
+    input_values_old_random = input_values
+
+    suggest_ref_failed_old_evol = suggest_ref_failed_diff_evol_ball
+    input_values_old_evol = input_values
+    
+    
+    good_area, bad_area = calculate_simplex_area(model_set_ball)
+    append!(good_area_arr, good_area)
+    append!(bad_area_arr, bad_area)
+
+    append!(good_area_arr_evol, good_area)
+    append!(bad_area_arr_evol, bad_area)
+    #to random we as well put same area for start
+    append!(good_area_arr_random, good_area)
+    append!(bad_area_arr_random, bad_area)
+    append!(number_of_input_values,length(input_values_old[1,:]))
+    append!(number_of_input_values_evol,length(input_values_old_evol[1,:]))
+
+    for i in 1:max_res_level
+
+        input_values_new = make_inputs_only_bad_interp(input_values_old,suggest_ref_failed_old)
+        model_set_new = make_new_modelset(input_values_new)
+        good_area, bad_area = calculate_simplex_area(model_set_new)
+        
+        input_values_new_evol = make_inputs_only_bad_interp(input_values_old_evol,suggest_ref_failed_old_evol)
+        model_set_new_evol = make_new_modelset(input_values_new_evol)
+        good_area_evol, bad_area_evol = calculate_simplex_area(model_set_new_evol)
+
+        input_values_new_random = make_random_inputs(input_values_old_random, input_values_new) #never change input_values_old_random so the points will always be random
+        model_set_random = make_new_modelset(input_values_new_random)
+        good_area_random, bad_area_random = calculate_simplex_area(model_set_random)
+
+        append!(number_of_input_values,length(input_values_new[1,:]))
+        append!(good_area_arr, good_area)
+        append!(bad_area_arr, bad_area)
+
+        append!(number_of_input_values_evol,length(input_values_new_evol[1,:]))
+        append!(good_area_arr_evol, good_area_evol)
+        append!(bad_area_arr_evol, bad_area_evol)
+
+        append!(good_area_arr_random, good_area_random)
+        append!(bad_area_arr_random, bad_area_random)
+
+        suggest_ref_failed_new, df_new,evol_colors_new = make_new_data_only_bad_interp(model_set_new)
+        suggest_ref_failed_new_evol, df_new_evol,evol_colors_new_evol = make_new_data_only_bad_interp(model_set_new_evol)
+        suggest_ref_failed_old = suggest_ref_failed_new
+        input_values_old = input_values_new
+        
+        suggest_ref_failed_old_evol = suggest_ref_failed_new_evol
+        input_values_old_evol = input_values_new_evol
+
+        input_values_old_random = input_values_new_random
+        
+    end
+   
+end 
+
+
 ##
 # MAKE LOG DATA
 number_of_input_values = log10.(number_of_input_values)
@@ -483,6 +602,7 @@ using BenchmarkTools
 #@profview for i in 1:1000
 #    suggested_refinment_after_IQR(model_set_ball)
 #end
-@code_warntype filter_data_new!(model_set_ball)
+#@code_warntype filter_data_new!(model_set_ball)
 
 #@benchmark filter_data_new!($model_set_ball)
+##

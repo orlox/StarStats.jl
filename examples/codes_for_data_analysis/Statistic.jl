@@ -15,12 +15,10 @@ end
 
 
 function filter_data_new!(model_set)
-    
-    refine_dict[:extra_refinment_flag] =Vector{Int}(undef,zeros(length(refine_model_set_bad_resolution[:difference])))
     refine_dict = StarStats.refine_model_set_bad_resolution(model_set)
+    refine_dict[:extra_refinment_flag] =Vector{Int}(undef,length(StarStats.refine_model_set_bad_resolution(model_set)[:difference]))
     upper_outlier = IQR(refine_dict[:difference])
     upper_outlier_point_to_point = IQR(refine_dict[:distance_between_eeps])
-    refine_dict[:extra_refinment_flag] = zeros(Int,0)
     for m in 1:length(refine_dict[:difference])
         if (refine_dict[:difference][m] > upper_outlier) || (refine_dict[:distance_between_eeps][m] > upper_outlier_point_to_point) 
             #append!(refine_dict[:extra_refinment_flag],1)
