@@ -319,10 +319,49 @@ function make_new_data(model_set_new)
 
 end
 
+function find_kth_largest(arr, k)
+    if k > length(arr) || k < 1
+        error("k должно быть между 1 и длиной массива")
+    end
+    
+    n = length(arr)
+    return partialsort!(copy(arr), n - k + 1)  # копируем, чтобы не менять исходный
+end
+
+function calculate_probability(lengths,simplex_ids)
+    total_length = sum(lengths)
+    P = lengths ./total_length
+    indexes_100 = zeros(Int64,0)
+
+    if length(P) > 100
+        indexes_sorted = sortperm(P)
+        P = reverse(P[indexes_sorted])
+        simplex_ids = reverse(simplex_ids[indexes_sorted])
+        P_cum_sum = cumsum(P)
+        random_points = sort(rand(100))
+
+        #make a cumulative summ and sort it from biggest to lowest
+        #then take random points for 0,1 and see where they lye on that line 
+        #then take simplex indexes that we have
+        for i in 1:length(random_points)
+            for k in 1:length(P_cum_sum)
+               if random_points[i] < P_cum_sum[k] 
+                   append!(indexes_100, k)    
+                   break           
+               end
+            end
+        end
+    end
+    simplex_ids = simplex_ids[indexes_100]
+    return simplex_ids 
+end
+
 #probably will work only in 2d
 function calculate_simplex_area(model_set)
+
     good_area = 0
     bad_area = 0
+
     sides_of_simplex = zeros(Float64,0)
     for i in eachindex(model_set.simplex_interpolant.simplexes)
         simplex = model_set.simplex_interpolant.simplexes[i]
@@ -342,6 +381,7 @@ function calculate_simplex_area(model_set)
         area = p*(p-sides_of_simplex[1])*(p-sides_of_simplex[2])*(p-sides_of_simplex[3])  
         if area > 0
             area = sqrt(area)
+             #for the new method
                
             if model_set.can_interpolate_simplex[i] == 1
                 good_area = good_area+area
@@ -350,9 +390,128 @@ function calculate_simplex_area(model_set)
             end
         end
         sides_of_simplex = zeros(Float64,0)  
-
     end
+
+
     return good_area, bad_area
+end
+
+function calculate_simplex_volume(model_set)
+
+    good_volume = 0
+    bad_volume = 0
+    dim = length(model_set.input_names)
+    for i in eachindex(model_set.simplex_interpolant.simplexes)
+        simplex = model_set.simplex_interpolant.simplexes[i]
+        points = simplex.points
+        #Volume in Nd 1/N!(det(M))
+        v1 = points[:, 1]
+        M = hcat([points[:, j] - v1 for j in 2:dim+1]...) #matrix 
+        volume = abs(det(M)) / factorial(dim)
+        
+        if volume > 0
+            if model_set.can_interpolate_simplex[i] == 1
+                good_volume += volume
+            else
+                bad_volume += volume
+            end
+        end
+    end
+    return good_volume, bad_volume
+
+end
+
+function calculate_simplex_area_with_lengths(model_set)
+
+    number_of_bad_simplexes = sum(model_set.can_interpolate_simplex .!= 1)
+    number_of_dimensoins = length(model_set.input_names)
+    suggested_sims = Dict()
+    for input_param in model_set.input_names
+        suggested_sims[input_param] = zeros(Float64, 0)
+    end
+    suggested_sims[:simplex_id] = zeros(Int, 0)
+
+    good_area = 0
+    bad_area = 0
+    sch = 0
+    lengths = Vector{Float64}(undef, number_of_bad_simplexes)
+    simplex_ids = Vector{Int64}(undef, number_of_bad_simplexes)
+
+    sides_of_simplex = zeros(Float64,0)
+    for i in eachindex(model_set.simplex_interpolant.simplexes)
+        simplex = model_set.simplex_interpolant.simplexes[i]
+        for k in 1:length(simplex.point_indeces)
+            for m in k+1:length(simplex.point_indeces)
+                k_th_model = simplex.point_indeces[k]
+                m_th_model = simplex.point_indeces[m]
+                dist = 0
+                for l in 1: length(model_set.models[k_th_model].input_params)
+                    dist = dist+ (parse(Float64,model_set.models[k_th_model].input_params[l])-parse(Float64,model_set.models[m_th_model].input_params[l]))^2
+                end
+                append!(sides_of_simplex, sqrt(dist))
+            end
+        end
+        #we assume simplex has 3 sides?
+        p = sum(sides_of_simplex)/2
+        area = p*(p-sides_of_simplex[1])*(p-sides_of_simplex[2])*(p-sides_of_simplex[3])  
+        if area > 0
+            area = sqrt(area)
+            if model_set.can_interpolate_simplex[i] == 1
+                good_area = good_area+area
+            else
+                sch = sch+1
+                bad_area = bad_area+area
+                #CAREFUL HERE ITS ONLY FOR 2D
+                lengths[sch] = (area)^(number_of_dimensoins-1)/(number_of_dimensoins) 
+                simplex_ids[sch] = simplex.id
+            end
+        end
+        sides_of_simplex = zeros(Float64,0)  
+    end
+
+    #Here we have the 100 ids of simpexes which we want to refine
+    simplex_ids = calculate_probability(lengths,simplex_ids)
+    for i in 1:length(simplex_ids)
+        append!(suggested_sims[:simplex_id], simplex_ids[i])
+        simplex =model_set.simplex_interpolant.simplexes[simplex_ids[i]]
+
+        
+        #The idea is to devide this edge into half and provide new parameters to calculated models  
+        for s in 1:length(model_set.input_names)
+            barycenter_coord =simplex.barycenter[s]
+            append!(suggested_sims[model_set.input_names[s]], barycenter_coord)  
+        end
+    end
+    #HAVE ONLY UNIQUES BARYCENTERS
+    unique_filter = unique(i -> suggested_sims[:simplex_id][i], 1:length(suggested_sims[:simplex_id]))
+    for input_param in model_set.input_names
+        suggested_sims[input_param] = suggested_sims[input_param][unique_filter]
+    end
+    suggested_sims[:simplex_id] = suggested_sims[:simplex_id][unique_filter]
+
+    return good_area, bad_area, suggested_sims
+end
+
+function make_inputs_lengths(input_values,suggest_ref_failed_ball)
+    n_failed = length(suggest_ref_failed_ball[:vx_i])
+    a =length(input_values[1,:])
+    println("old_inputs_number: $a")
+    nsims = n_failed 
+
+    new_data = zeros(2, nsims)
+
+    for i in 1:n_failed
+        new_data[1, i] = suggest_ref_failed_ball[:vx_i][i]
+        new_data[2, i] = suggest_ref_failed_ball[:vy_i][i]
+    end
+
+
+    input_values_total = hcat(input_values, new_data)
+    #println("new inputs_number before duplicates:",length(input_values_total[1,:]))
+    input_values_new = remove_duplicate_pairs_simple(input_values_total; eps=1e-10)
+    #println("new inputs_number after duplicates:",length(input_values_new[1,:]))
+
+    return input_values_new
 end
 
 ##
@@ -362,12 +521,13 @@ good_area_arr_evol = zeros(Float64,0)
 bad_area_arr_evol = zeros(Float64,0)
 good_area_arr_random = zeros(Float64,0)
 bad_area_arr_random = zeros(Float64,0)
+bad_volume_arr = zeros(Float64,0)
 number_of_input_values = zeros(0)
 number_of_input_values_evol = zeros(0)
-n_sims_max =4
+n_sims_max =1
 max_res_level = 3 #+1 for 0 element
 @time for sim_number in 1:n_sims_max
-    nsims = 50000
+    nsims = 100
     # sample vx and vy, keep initial x and y fixed at 0.5
     input_values = rand(2,nsims)
     input_values = hcat(input_values, [0.00001, 0.00001])
@@ -387,11 +547,11 @@ max_res_level = 3 #+1 for 0 element
     df_ball,evol_colors_ball = array_of_colors(model_set_ball)
     suggest_extra_ref_ball = suggested_refinment_after_IQR(model_set_ball)
 
-    #fig = Figure()
-    #ax = Axis(fig[1,1], xlabel="v1", ylabel="v2")
-    #visualize_simplex_interpolant(ax, model_set_ball, model_set_ball.simplex_interpolant, suggest_ref_failed_diff_evol_ball,suggest_extra_ref_ball,df_ball )
-    #save("sim_pics/testing_simpl_evol_level0_sim_number_1.png", fig)
-    #fig
+    fig = Figure()
+    ax = Axis(fig[1,1], xlabel=L"v_x", ylabel=L"v_y", xticklabelsize = 20, yticklabelsize = 20,xlabelsize = 20,  ylabelsize = 20 )
+    visualize_simplex_interpolant(ax, model_set_ball, model_set_ball.simplex_interpolant, suggest_ref_failed_diff_evol_ball,suggest_extra_ref_ball,df_ball )
+    save("sim_pics/for_poster/testing_simpl_evol_level0_sim_number_1.png", fig)
+    fig
     suggest_ref_failed_old = suggest_ref_failed_ball
     suggest_extra_ref_old = suggest_extra_ref_ball
     input_values_old = input_values
@@ -403,8 +563,10 @@ max_res_level = 3 #+1 for 0 element
     
     
     good_area, bad_area = calculate_simplex_area(model_set_ball)
+    good_volume, bad_volume = calculate_simplex_volume(model_set_ball)
     append!(good_area_arr, good_area)
     append!(bad_area_arr, bad_area)
+    append!(bad_volume_arr, bad_volume)
 
     append!(good_area_arr_evol, good_area)
     append!(bad_area_arr_evol, bad_area)
@@ -414,11 +576,20 @@ max_res_level = 3 #+1 for 0 element
     append!(number_of_input_values,length(input_values_old[1,:]))
     append!(number_of_input_values_evol,length(input_values_old_evol[1,:]))
 
-    for i in 1:max_res_level
-
+    #for i in 1:max_res_level
+    step = 1
+    while length(input_values_old) <=100000
+        step = step+1
+        number_of_simulations_now = length(input_values_old)
+        println("number of sims this step $number_of_simulations_now")
+        println("this step is number $step")
         input_values_new = make_inputs(input_values_old,suggest_ref_failed_old,suggest_extra_ref_old)
         model_set_new = make_new_modelset(input_values_new)
         good_area, bad_area = calculate_simplex_area(model_set_new)
+        println("area: ", good_area, bad_area  )
+        good_volume, bad_volume = calculate_simplex_volume(model_set_new)
+        println("volume: ", good_volume, bad_volume )
+
         
         input_values_new_evol = make_inputs(input_values_old_evol,suggest_ref_failed_old_evol,suggest_extra_ref_old_evol)
         model_set_new_evol = make_new_modelset(input_values_new_evol)
@@ -431,6 +602,7 @@ max_res_level = 3 #+1 for 0 element
         append!(number_of_input_values,length(input_values_new[1,:]))
         append!(good_area_arr, good_area)
         append!(bad_area_arr, bad_area)
+        append!(bad_volume_arr, bad_volume)
 
         append!(number_of_input_values_evol,length(input_values_new_evol[1,:]))
         append!(good_area_arr_evol, good_area_evol)
@@ -441,18 +613,18 @@ max_res_level = 3 #+1 for 0 element
 
         suggest_ref_failed_new, df_new,evol_colors_new, suggest_extra_ref_new = make_new_data(model_set_new)
         suggest_ref_failed_new_evol, df_new_evol,evol_colors_new_evol, suggest_extra_ref_new_evol = make_new_data(model_set_new_evol)
-        #fig = Figure()
-        #ax = Axis(fig[1,1], xlabel="v1", ylabel="v2")
-        #visualize_simplex_interpolant(ax, model_set_new_evol, model_set_new_evol.simplex_interpolant, suggest_ref_failed_new_evol,suggest_extra_ref_new_evol,df_new_evol )
-        #name = "sim_pics/testing_simpl_evol_level($i)_simnumber_$sim_number.png"
-        #save(name, fig)
-        #fig 
-        #fig = Figure()
-        #ax = Axis(fig[1,1], xlabel="v1", ylabel="v2")
-        #visualize_simplex_interpolant(ax, model_set_new, model_set_new.simplex_interpolant, suggest_ref_failed_new,suggest_extra_ref_new,df_new )
-        #name = "sim_pics/testing_simpl_level($i)_simnumber_$sim_number.png"
-        #save(name, fig)
-        #fig
+       # fig = Figure()
+       # ax = Axis(fig[1,1], xlabel="v1", ylabel="v2", xticklabelsize = 20, yticklabelsize = 20)
+       # visualize_simplex_interpolant(ax, model_set_new_evol, model_set_new_evol.simplex_interpolant, suggest_ref_failed_new_evol,suggest_extra_ref_new_evol,df_new_evol )
+       # name = "sim_pics/for_poster/testing_simpl_evol_level($number_of_simulations_now)_simnumber_$sim_number.png"
+       # save(name, fig)
+       # fig 
+        fig = Figure()
+        ax = Axis(fig[1,1], xlabel=L"v_x", ylabel=L"v_y", xticklabelsize = 40, yticklabelsize = 40,xlabelsize = 40,  ylabelsize = 40)
+        visualize_simplex_interpolant(ax, model_set_new, model_set_new.simplex_interpolant, suggest_ref_failed_new,suggest_extra_ref_new,df_new )
+        name = "sim_pics/for_poster/testing_simpl_level($number_of_simulations_now)_simnumber_$sim_number.png"
+        save(name, fig)
+        fig
         suggest_ref_failed_old = suggest_ref_failed_new
         suggest_extra_ref_old = suggest_extra_ref_new
         input_values_old = input_values_new
@@ -466,21 +638,14 @@ max_res_level = 3 #+1 for 0 element
     end
    
 end 
-#-------------------------ONLY BAD SIMPLEXES-------------------------------
-##
 
+##
 good_area_arr = zeros(Float64,0)
 bad_area_arr = zeros(Float64,0)
-good_area_arr_evol = zeros(Float64,0)
-bad_area_arr_evol = zeros(Float64,0)
-good_area_arr_random = zeros(Float64,0)
-bad_area_arr_random = zeros(Float64,0)
 number_of_input_values = zeros(0)
-number_of_input_values_evol = zeros(0)
-n_sims_max = 4
+n_sims_max =1
 max_res_level = 3 #+1 for 0 element
-#Profile.Allocs.@profile 
-@time for sim_number in 1:n_sims_max
+#@time for sim_number in 1:n_sims_max
     nsims = 10000
     # sample vx and vy, keep initial x and y fixed at 0.5
     input_values = rand(2,nsims)
@@ -496,91 +661,93 @@ max_res_level = 3 #+1 for 0 element
     end
     model_set_ball = StarStats.StellarModelSet(inputs,input_names, ball_path_constructor, ball_dataframe_loader, compute_distance_and_EEPs_ball!, BallMetric());
     rm("sims", recursive=true)
-    suggest_ref_failed_ball = StarStats.refine_model_set_failed_interpolation(model_set_ball)
-    suggest_ref_failed_diff_evol_ball = StarStats.refine_model_set_failed_interpolation_diff_evol(model_set_ball)
     df_ball,evol_colors_ball = array_of_colors(model_set_ball)
+    good_area, bad_area, suggested_sims = calculate_simplex_area_with_lengths(model_set_ball)
 
-    suggest_ref_failed_old = suggest_ref_failed_ball
     input_values_old = input_values
-    input_values_old_random = input_values
 
-    suggest_ref_failed_old_evol = suggest_ref_failed_diff_evol_ball
-    input_values_old_evol = input_values
-    
-    
-    good_area, bad_area = calculate_simplex_area(model_set_ball)
+    fig = Figure()
+    ax = Axis(fig[1,1], xlabel="v1", ylabel="v2")
+    visualize_simplex_interpolant(ax, model_set_ball, model_set_ball.simplex_interpolant, suggested_sims,suggested_sims,df_ball )
+    save("sim_pics/for_poster/testing_probability.png", fig)
+    fig
     append!(good_area_arr, good_area)
     append!(bad_area_arr, bad_area)
-
-    append!(good_area_arr_evol, good_area)
-    append!(bad_area_arr_evol, bad_area)
-    #to random we as well put same area for start
-    append!(good_area_arr_random, good_area)
-    append!(bad_area_arr_random, bad_area)
     append!(number_of_input_values,length(input_values_old[1,:]))
-    append!(number_of_input_values_evol,length(input_values_old_evol[1,:]))
 
-    for i in 1:max_res_level
-
-        input_values_new = make_inputs_only_bad_interp(input_values_old,suggest_ref_failed_old)
-        model_set_new = make_new_modelset(input_values_new)
-        good_area, bad_area = calculate_simplex_area(model_set_new)
+    suggest_ref_failed_old = suggested_sims
+    suggest_extra_ref_old = suggested_sims
+  
+    step = 1
+    while length(input_values_old[1,:]) <=50000
+        step = step+1
+        number_of_simulations_now = length(input_values_old[1,:])
         
-        input_values_new_evol = make_inputs_only_bad_interp(input_values_old_evol,suggest_ref_failed_old_evol)
-        model_set_new_evol = make_new_modelset(input_values_new_evol)
-        good_area_evol, bad_area_evol = calculate_simplex_area(model_set_new_evol)
-
-        input_values_new_random = make_random_inputs(input_values_old_random, input_values_new) #never change input_values_old_random so the points will always be random
-        model_set_random = make_new_modelset(input_values_new_random)
-        good_area_random, bad_area_random = calculate_simplex_area(model_set_random)
+        #rintln("number of sims this step $number_of_simulations_now")
+        #println("this step is number $step")
+        input_values_new = make_inputs_lengths(input_values_old,suggest_ref_failed_old)
+        model_set_new = make_new_modelset(input_values_new)
+        good_area, bad_area, suggested_sims = calculate_simplex_area_with_lengths(model_set_new)
+        
 
         append!(number_of_input_values,length(input_values_new[1,:]))
         append!(good_area_arr, good_area)
         append!(bad_area_arr, bad_area)
 
-        append!(number_of_input_values_evol,length(input_values_new_evol[1,:]))
-        append!(good_area_arr_evol, good_area_evol)
-        append!(bad_area_arr_evol, bad_area_evol)
+        df_new,evol_colors_new= array_of_colors(model_set_new)
 
-        append!(good_area_arr_random, good_area_random)
-        append!(bad_area_arr_random, bad_area_random)
+        
+        fig = Figure()
+        ax = Axis(fig[1,1], xlabel="v1", ylabel="v2")
+        visualize_simplex_interpolant(ax, model_set_new, model_set_new.simplex_interpolant, suggested_sims,suggested_sims,df_new )
+        name = "sim_pics/for_poster/testing_simpl_level($step).png"
+        save(name, fig)
+        fig
 
-        suggest_ref_failed_new, df_new,evol_colors_new = make_new_data_only_bad_interp(model_set_new)
-        suggest_ref_failed_new_evol, df_new_evol,evol_colors_new_evol = make_new_data_only_bad_interp(model_set_new_evol)
-        suggest_ref_failed_old = suggest_ref_failed_new
+        suggest_ref_failed_old = suggested_sims
+        suggest_extra_ref_old = suggested_sims
         input_values_old = input_values_new
-        
-        suggest_ref_failed_old_evol = suggest_ref_failed_new_evol
-        input_values_old_evol = input_values_new_evol
-
-        input_values_old_random = input_values_new_random
-        
+ 
     end
-   
-end 
 
-
+##
+number_of_input_values = log10.(number_of_input_values)
+bad_area_arr = log10.(bad_area_arr)
+fig = Figure()
+    
+    ax = Axis(fig[1,1], xlabel="Nsims", ylabel="area")
+    lines!( number_of_input_values, bad_area_arr,  color="red")
+    fig
+name = "sim_pics/n_ini100_prob_to100000.png"
+save(name, fig)
 ##
 # MAKE LOG DATA
 number_of_input_values = log10.(number_of_input_values)
 number_of_input_values_evol = log10.(number_of_input_values_evol)
 bad_area_arr = log10.(bad_area_arr)
+bad_volume_arr = log10.(bad_volume_arr)
 bad_area_arr_random = log10.(bad_area_arr_random)
 bad_area_arr_evol = log10.(bad_area_arr_evol)  
 ## 
 fig = Figure()
     
     ax = Axis(fig[1,1], xlabel="Nsims", ylabel="area")
-    for i in 1:n_sims_max
+    #for i in 1:n_sims_max
         #lines!(good_area_arr[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], color="green")
-        lines!( number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i],  color="red")
+        #lines!( number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i],  color="red")
         #lines!(good_area_arr_random[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i],  color="blue")
-        lines!( number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr_random[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], color="magenta")
-        lines!( number_of_input_values_evol[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr_evol[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], color="green")
-    end
+        #lines!( number_of_input_values[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr_random[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], color="magenta")
+        #lines!( number_of_input_values_evol[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], bad_area_arr_evol[(max_res_level+1)*i-(max_res_level+1)+1:(max_res_level+1)*i], color="green")
+    #end
+    lines!( number_of_input_values, bad_area_arr,  color="red")
+    lines!( x_approx, y_approx,linestyle=:dash, color="red")
+    lines!( number_of_input_values, bad_area_arr_random, color="magenta")
+    lines!(x_approx_random,y_approx_random, linestyle=:dash,color = "magenta")
+    lines!( number_of_input_values_evol, bad_area_arr_evol, color="green")
+    lines!(x_approx_evol,y_approx_evol, linestyle=:dash,color = "dark green")
 
-    labels = ["random dots", "middle of longest edge", "diff evol"]
-    my_colors = ["magenta", "red", "green"]
+    labels = ["random dots", "middle of longest edge", "diff evol", "k = $k_random", "k = $k_evol", "k = $k"]
+    my_colors = ["magenta", "red", "green", "magenta","dark green", "red"]
 
 
     leg = Legend(fig[1, 2],
@@ -592,7 +759,7 @@ fig = Figure()
     )
 
 fig
-name = "sim_pics/number_of_runs_$(n_sims_max)_numer_ref_$(max_res_level+1)_new.png"
+name = "sim_pics/n_init_10_with_int.png"
 save(name, fig)
 ##
 
@@ -606,3 +773,52 @@ using BenchmarkTools
 
 #@benchmark filter_data_new!($model_set_ball)
 ##
+
+function calculate_th_slope(x1,x2,y1,y2)
+    k = (y2-y1)/(x2-x1)
+    b = y1-k*x1
+    return k,b 
+end
+
+k_random,b_random = calculate_th_slope(number_of_input_values[12],number_of_input_values[end],bad_area_arr_random[12],bad_area_arr_random[end])
+
+x_approx_random = number_of_input_values
+y_approx_random = k_random*x_approx_random.+b_random
+k_random = round(k_random, digits=2)
+
+k_evol,b_evol = calculate_th_slope(number_of_input_values_evol[12],number_of_input_values_evol[end],bad_area_arr_evol[12],bad_area_arr_evol[end])
+
+x_approx_evol = number_of_input_values_evol
+y_approx_evol = k_evol*x_approx_evol.+b_evol
+k_evol = round(k_evol, digits=2)
+
+k,b = calculate_th_slope(number_of_input_values[12],number_of_input_values[end],bad_area_arr[12],bad_area_arr[end])
+
+x_approx = number_of_input_values
+y_approx = k*x_approx.+b
+k = round(k, digits=2)
+
+##
+#COMPARE AREA and VOLUME CALCULATION
+number_of_input_values = log10.(number_of_input_values)
+bad_area_arr = log10.(bad_area_arr)
+bad_volume_arr = log10.(bad_volume_arr)
+##
+fig = Figure()
+ax = Axis(fig[1,1], xlabel="Nsims", ylabel="area or volume in 2D")
+    lines!( number_of_input_values, bad_area_arr,  color="red")
+    lines!( number_of_input_values, bad_volume_arr, color="green",  linestyle = :dash)
+    labels = ["area", "volume"]
+    my_colors = ["red", "green"]
+
+    leg = Legend(fig[1, 2],
+        [PolyElement(color=color) for color in my_colors],
+        labels,
+        valign=:center, 
+        patchsize=(30, 20),
+        labelsize=12
+    )
+
+fig
+name = "sim_pics/area_vs_volume.png"
+save(name, fig)

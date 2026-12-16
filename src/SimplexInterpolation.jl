@@ -267,9 +267,9 @@ function interpolation_info(point::Vector{T}, si::SimplexInterpolant{N,P,LU,E,V}
         barycentric_coords!(point, simplex, coords, bcache)
         if minimum(coords) >= 0
             return (coords, simplex.point_indeces, simplex.id)
-        else
+        #else
             # if wasnt found
-            return (coords, simplex.point_indeces, i)
+         #   return (coords, simplex.point_indeces, i)
         end
     end
     coords .= 0

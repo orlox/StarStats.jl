@@ -2,6 +2,22 @@ using Base.Threads, LinearAlgebra
 
 export StellarModelSet, interpolate_grid_quantity
 
+"""
+    StellarModelSet
+
+A collection of evolution models forming a grid in the
+input-parameter space, used for interpolation.
+
+# Fields
+- `models::Vector{SimulationData}`: individual model simulations.
+- `inputs::Matrix{String}`: input parameter values as strings.
+- `input_names::Vector{Symbol}`: names of the input parameters.
+- `input_values::Matrix{Float64}`: parsed numeric input values.
+- `simplex_interpolant::SimplexInterpolant`: simplicial decomposition of the parameter space.
+- `can_interpolate_simplex::Vector{Bool}`: flag that indicates whether the
+  surrounding models are compatible for interpolation.
+- `metric::METRIC`: metric used to compute distances along evolutionary tracks.
+"""
 mutable struct StellarModelSet{N,P,LU,E,V,METRIC}
     models::Vector{SimulationData}
     inputs::Matrix{String}
@@ -13,6 +29,25 @@ mutable struct StellarModelSet{N,P,LU,E,V,METRIC}
 end
 #Extra field to StellarModelSet a vector of booleans
 
+"""
+    StellarModelSet(inputs, input_names, path_constructor, dataframe_loader,
+                    EEP_and_distance_calculator!, metric; input_values = nothing)
+
+Construct a `StellarModelSet` by loading and preparing each simulation.
+
+# Arguments
+- `inputs`: matrix of input parameter values.
+- `input_names`: vector of `Symbol`s naming each row of `inputs`.
+- `path_constructor`: function building the path to the data for a simulation.
+- `dataframe_loader`: function loading a simulation data table.
+- `EEP_and_distance_calculator!`: function that computes equvalent qvalutionary points and distances along a model's track.
+- `metric`: metric used to compute distances along evolutionary tracks.
+- `input_values`: (optional) pre-parsed numeric values of `inputs`, if `nothing`,
+  `inputs` is parsed as `Float64`.
+
+# Returns
+A `StellarModelSet` with all models loaded, distances computed, and interpolation validity flags set.
+"""
 function StellarModelSet(inputs, input_names, path_constructor, dataframe_loader, EEP_and_distance_calculator!, metric; input_values = nothing) 
   
     if isnothing(input_values)
@@ -69,11 +104,25 @@ function interpolate_grid_quantity(grid::StellarModelSet{N,P,LU,E,V}, grid_param
 end
 
 """
-    coords_of_bad_symplex(all_good, simplex, models)
-If interpolation is not recommended in the current simplex it returnes a file with params for the simulations that needs to be run!
+    refine_model_set_failed_interpolation(model_set::StellarModelSet)
+
+Return a dictionary with parameters for new simulations to be run, for simplexes where interpolation fails.
+
+For each failed simplex, the midpoint of the longest edge (2D) or of the largest
+triangle (3D) is suggested, together with the corresponding `:simplex_id` and
+`:distance`.
+
+# Returns
+A `Dict` with keys:
+- one entry per input parameter name,
+- `:distance`,
+- `:simplex_id`.
+
+Duplicates are removed.
+
+WARNING FOR PABLO!!!! Do we want 3D case be separate or should it be always longest edge/centroid?
 """
-#refine_model_set_working_interpolation
-function refine_model_set_failed_interpolation(model_set::StellarModelSet)#, file_name::String)
+function refine_model_set_failed_interpolation(model_set::StellarModelSet)
 
     models = model_set.models
     suggested_sims = Dict()
@@ -88,14 +137,23 @@ function refine_model_set_failed_interpolation(model_set::StellarModelSet)#, fil
         simplex = model_set.simplex_interpolant.simplexes[i]
         if !model_set.can_interpolate_simplex[i]  
             append!(suggested_sims[:simplex_id], simplex.id)
-            models_ids, dist = calculate_longest_edge(models, simplex) 
-        
-            #The idea is to devide this edge into half and provide new parameters to calculated models  
-            for s in 1:length(model_set.input_names)
-                mean_param = (parse(Float64,models[models_ids[1]].input_params[s])+parse(Float64,models[models_ids[2]].input_params[s]))/2
-                append!(suggested_sims[model_set.input_names[s]], mean_param)  
-            end
+            #HERE I ADD A FUNCTION FOR 3D with AREA
+            if (length(model_set.input_names) == 3)
+                models_ids, dist = calculate_max_area(models, simplex) 
+                for s in 1:length(model_set.input_names)
+                    mean_param = (parse(Float64,models[models_ids[1]].input_params[s])+parse(Float64,models[models_ids[2]].input_params[s])+parse(Float64,models[models_ids[3]].input_params[s]))/3
+                    append!(suggested_sims[model_set.input_names[s]], mean_param)  
+                end
 
+            else
+                models_ids, dist = calculate_longest_edge(models, simplex) 
+                #The idea is to devide this edge into half and provide new parameters to calculated models  
+                for s in 1:length(model_set.input_names)
+                    mean_param = (parse(Float64,models[models_ids[1]].input_params[s])+parse(Float64,models[models_ids[2]].input_params[s]))/2
+                    append!(suggested_sims[model_set.input_names[s]], mean_param)  
+                end
+            end
+        
             append!(suggested_sims[:distance], dist)
         end
     end
@@ -113,6 +171,22 @@ function refine_model_set_failed_interpolation(model_set::StellarModelSet)#, fil
     return suggested_sims
 end
 
+"""
+    refine_model_set_failed_interpolation_diff_evol(model_set::StellarModelSet)
+
+Suggest new simulations by refining pairs of models whose evolutionary tracks
+are incompatible (different evolutionary points names or different number of evolutionary points).
+
+For each simplex, all pairs of vertices are inspected with [`find_differen_evolution`]. 
+For every incompatible where the evolutions is different, the midpoint of the pair's input parameters is proposed as a new model.
+
+Duplicate parameter tuples are removed via [`find_exact_duplicates`].
+
+# Returns
+A `Dict` with keys:
+- one entry per input parameter name (vectors of `Float64`),
+- `:simplex_id` (vector of `Int`).
+"""
 function refine_model_set_failed_interpolation_diff_evol(model_set::StellarModelSet)#, file_name::String)
 
     models = model_set.models
@@ -153,7 +227,15 @@ function refine_model_set_failed_interpolation_diff_evol(model_set::StellarModel
     return suggested_sims
 end
 
-function find_exact_duplicates(suggested_sims, model_set)
+"""
+    find_exact_duplicates(suggested_sims, model_set)
+
+Return the indices of unique parameter tuples in `suggested_sims`.
+
+# Returns
+A `Vector{Int}` of indices into the arrays stored in `suggested_sims`.
+"""
+function find_exact_icates(suggested_sims, model_set)
     seen = Set{Tuple}()
     unique_indices = Int[]
     
@@ -167,16 +249,23 @@ function find_exact_duplicates(suggested_sims, model_set)
     return unique_indices
 end
 
- """   
-    params_for_simulations(number_of_params, params_array)
-    Independently of dimensions cunstracts a matrix with the paramenters for simulations to be run. This can be used for plotting 
- """
+"""
+    calculate_longest_edge(models, simplex)
 
+Find the longest edge of `simplex` in the input parameter space.
+
+Works in any dimension: iterates over all pairs of simplex vertices and computes
+the Euclidean distance between their input parameter vectors.
+
+# Returns
+A tuple `(model_ids, max_distance)`:
+- `model_ids::Vector{Int}` — indices of the two vertices forming the longest edge,
+- `max_distance::Float64` — its length.
+"""
 function calculate_longest_edge(models, simplex)
     max_distance = -1
     
-    # TODO: add squared values, take sqrt after
-    #calculate other edges and compare 
+
     model_ids = [0,0]
     for k in 1: length(simplex.point_indeces)
         for s in k+1: length(simplex.point_indeces)
@@ -197,6 +286,56 @@ function calculate_longest_edge(models, simplex)
     return model_ids, max_distance
 end
 
+
+#Thhis function is for 3D case where we calculate the largest area insted of longest edge
+"""
+    calculate_max_area(models, simplex)
+
+Find the triangle with the largest area among the four faces of a 3D piramid. 
+
+# Returns
+A tuple `(model_ids, area_max)`:
+- `model_ids::NTuple{3,Int}` — indices of the three vertices of the largest face,
+- `area_max::Float64` — its area.
+"""
+function calculate_max_area(models, simplex)
+    
+    points = simplex.points
+    idexes = simplex.point_indeces
+    A = points[:,1]
+    index_A = idexes[1]
+    B = points[:,2]
+    index_B = idexes[2]
+    C = points[:,3]
+    index_C = idexes[3]
+    D = points[:,4]
+    index_D = idexes[4]
+    distance = [(A,B,C), (A,B,D), (A,C,D), (B,C,D)]
+    index_array = [(index_A,index_B,index_C), (index_A,index_B,index_D), (index_A,index_C,index_D),(index_B,index_C,index_D)]
+
+    areas = [0.5 * norm(cross(b-a, c-a)) for (a,b,c) in distance]
+
+    area_max = maximum(areas)
+    idx = findfirst(x -> x == area_max, areas)
+    model_ids = index_array[idx]
+
+
+    return model_ids, area_max
+end
+
+"""
+    find_differen_evolution(models, simplex)
+
+Identify pairs of vertices in `simplex` whose evolutionary tracks are
+incompatible.
+
+Two models are considered incompatible if:
+- they have a different number of evolutionary points, 
+- they have the same number of evolutionary points, but their `EEP_names` differ at any position.
+
+# Returns
+A vector of `[i, j]` pairs of model indices for every Вг pair found in the simplex.
+"""
 function find_differen_evolution(models, simplex)
     model_ids = []
     for k in 1: length(simplex.point_indeces)
@@ -219,12 +358,25 @@ function find_differen_evolution(models, simplex)
 end
 
 
-
-
 #function used for statistics and refinment
 #returns df with the largest difference between distance between 2eeps on 2 tracs for 2 models, 
 #as well returns laregs difference between 2 eeps on 2 curves
 #and the number of 2 model for which these distances are calculated
+"""
+    length_between_EEPs(simplex, models, metric)
+
+For each pair of vertices in `simplex`, compute:
+- the largest of each segment difference in evolutionary point to evolutionary point distance along the two tracks (`difference`),
+- the largest evolutionary point to evolutionary point distance between corresponding points across the two tracks, using `metric` (`distance_between_eeps`).
+
+# Returns
+A `DataFrame`:
+- `difference::Float64`,
+- `distance_between_eeps::Float64`,
+- `model_pair::Vector{Int}` (indices of the two vertices into `models`).
+
+Used by [`refine_model_set_bad_resolution`] for refinement diagnostics.
+"""
 function length_between_EEPs(simplex, models, metric)
     
     number_of_comparision = Integer(length(simplex.point_indeces)*(length(simplex.point_indeces)-1)/2)
@@ -287,7 +439,22 @@ function length_between_EEPs(simplex, models, metric)
     return df
 end
 
+"""
+    refine_model_set_bad_resolution(model_set::StellarModelSet)
 
+Compute refinement diagnostics for every simplex where interpolation is allowed
+(`can_interpolate_simplex[i] == true`).
+
+For each refined simplex, calls [`length_between_EEPs`] and stores the
+per-pair diagnostics into preallocated arrays.
+
+# Returns
+A `Dict` with keys:
+- `:models` — `Vector{Vector{Int}}`, vertex pairs per refinement candidate,
+- `:simplex_id` — `Vector{Int}`,
+- `:difference` — `Vector{Float64}`,
+- `:distance_between_eeps` — `Vector{Float64}`.
+"""
 function refine_model_set_bad_resolution(model_set::StellarModelSet)
     n_dimensions = length(model_set.input_names)
     count_eligible = sum(model_set.can_interpolate_simplex .== 1)

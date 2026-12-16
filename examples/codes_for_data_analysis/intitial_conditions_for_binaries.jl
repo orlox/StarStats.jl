@@ -5,6 +5,8 @@ using CSV
 using DataFrames
 using CairoMakie
 import CairoMakie: scatter!
+using LaTeXStrings
+using Printf
 
 include("find_peaks.jl")
 include("identify_seveeral_overflows.jl")
@@ -13,6 +15,7 @@ include("make_EEPs.jl")
 include("verify_result.jl")
 include("Statistic.jl")
 
+##
 param_names = [:q, :logP]
 
 function get_subfolders(path::String)
@@ -28,8 +31,10 @@ function get_subfolders(path::String)
 end
 
 name_list = get_subfolders("../condor_outputs/100models/results")
+#name_list = get_subfolders("../causa_results/results")
 
 path_constructor = x-> "../condor_outputs/100models/results/$(x[1])_$(x[2])/LOGS1/history.data"
+#path_constructor = x-> "../causa_results/results/$(x[1])_$(x[2])/LOGS1/history.data"
 
 
 inputs = Matrix{String}(undef,2, length(name_list))
@@ -79,8 +84,20 @@ function compute_distance_and_EEPs_binaries!(df::DataFrame)
     smoothed_data = smooth_data(df1.signal, 20)
     index_max, index_min= find_peacs_indexes(df1.time, log10.(smoothed_data))
     left, right = find_edges_of_the_peak(index_max, index_min, log10.(smoothed_data), df1.time)
-    df_overflows = identify_overflow(h_donor)
 
+    fig = Figure()
+    ax = Axis(fig[1,1], xlabel="t", ylabel="th_eq")
+   
+    lines!(df.star_age,log10.(smoothed_data))
+    scatter!(df.star_age[left],log10.(smoothed_data)[left], color="black")
+    scatter!(df.star_age[right],log10.(smoothed_data)[right], color = "pink")
+    #scatter!(df.star_age[index_max_accr],df.thermal_eq_difference[index_max_accr],color="red")
+    #scatter!(df.star_age[index_min_accr],df.thermal_eq_difference[index_min_accr],color = "green")
+    limits!(ax, nothing, nothing, -5, 10)
+    save("../BH/$(df.thermal_eq_difference[1])_$(df.thermal_eq_difference[end]).png",fig)
+    fig
+
+    df_overflows = identify_overflow(h_donor)
     EEPs, EEPs_names = construct_EEPs_vector(left, right, df_overflows, h_donor)
     EEPs_int = convert(Vector{Int}, EEPs)
     EEPs_names = Symbol.(EEPs_names)
@@ -138,7 +155,6 @@ model_set = StarStats.StellarModelSet(inputs, [:q, :logP], path_constructor, bin
 
 ##
 suggest_ref_failed = StarStats.refine_model_set_failed_interpolation(model_set)
-number_of_params = length(model_set.input_names)
 #verify_simplexes(model_set)
 ##
 df,evol_colors = array_of_colors(model_set)
@@ -158,6 +174,7 @@ function visualize_simplex_interpolant(ax, model_set,  si::StarStats.SimplexInte
                 [simplex.points[2,1], simplex.points[2,2], simplex.points[2,3], simplex.points[2,1]],
                 linewidth=3, color = "green")
         else
+        #if model_set.can_interpolate_simplex[i] != 1
             lines!(ax, [simplex.points[1,1], simplex.points[1,2], simplex.points[1,3], simplex.points[1,1]],
                 [simplex.points[2,1], simplex.points[2,2], simplex.points[2,3], simplex.points[2,1]],
                 linewidth=3, color = "black")
@@ -168,12 +185,12 @@ function visualize_simplex_interpolant(ax, model_set,  si::StarStats.SimplexInte
     name_1 = model_set.input_names[1]
     name_2 = model_set.input_names[2]
     for i in 1:length(suggest_ref_failed[name_1])
-        scatter!(ax,suggest_ref_failed[name_1][i], suggest_ref_failed[name_2][i], color = "blue", markersize=7)
+        scatter!(ax,suggest_ref_failed[name_1][i], suggest_ref_failed[name_2][i], color = "blue", markersize=10)
     end
     #This is for extra refinment
    
     for m in 1:length(suggest_extra_ref[name_1])
-        scatter!(ax,suggest_extra_ref[name_1][m], suggest_extra_ref[name_2][m], color = "pink", markersize=7)
+        scatter!(ax,suggest_extra_ref[name_1][m], suggest_extra_ref[name_2][m], color = "pink", markersize=10)
     end
 
     for i in 1:length(df.simplex_id)
@@ -181,7 +198,7 @@ function visualize_simplex_interpolant(ax, model_set,  si::StarStats.SimplexInte
             coord1 = parse(Float64, model_set.models[df.submodel_id[i][k]].input_params[1])
             coord2 = parse(Float64, model_set.models[df.submodel_id[i][k]].input_params[2])
             color_model = df.color_of_model[i][k]
-            scatter!(coord1,coord2,color = color_model)
+            scatter!(coord1,coord2,color = color_model,markersize=20)
         end
     end
     
@@ -191,8 +208,9 @@ end
 fig = Figure()
 ax = Axis(fig[1,1], xlabel="q", ylabel="logP")
 visualize_simplex_interpolant(ax, model_set, model_set.simplex_interpolant, suggest_ref_failed,suggest_extra_ref,df )
-labels = ["different_evol","different_evol","different_evol", "bad interpolation","extra_refinment"]
+#labels = ["different_evol","different_evol","different_evol","different_evol","different_evol","different_evol", "bad interpolation","extra_refinment"]
 my_colors = evol_colors
+fig
 ##
 append!(my_colors, ["pink"])
 append!(my_colors, ["blue"])
@@ -235,58 +253,33 @@ leg = Legend(fig[1, 2],
 
 fig
 save("2methods.png", fig) 
+=#
 ##
 #########JUST A FEW TESTS ON EXTRA refinment
-upper_outlier, upper_outlier_point_to_point  = precompute_data_for_extra_refinment(model_set)
+for i in 1:length(name_list)
+    name = name_list[i]
+    path =  "../causa_results/results/$(name)/LOGS1/history.data"
 
-array_of_models_for_ref_1 = []
-array_of_models_for_ref_2 = []
-array_of_differences_1 = []
-array_of_differences_2 = []
-for i in eachindex(model_set.simplex_interpolant.simplexes)
-    if model_set.can_interpolate_simplex[i] == 1
-        simplex = model_set.simplex_interpolant.simplexes[i]
-        models = model_set.models
-        df = StarStats.length_between_EEPs(simplex, models, model_set.metric)
-        df_new = filter_data(df,upper_outlier,upper_outlier_point_to_point)
-        for m in 1:length(df_new.extra_refinment_flag)
-            if df_new.extra_refinment_flag[m] == 1
-                model_1 = df_new.model_pair[m][1]
-                model_2 = df_new.model_pair[m][2]
-                append!(array_of_models_for_ref_1 , model_1)
-                append!(array_of_models_for_ref_2 , model_2)
-                append!(array_of_differences_1, df_new.difference[m])
-                append!(array_of_differences_2, df_new.distance_between_eeps[m])
+    df = binary_dataframe_loader(path)
+    logT1 = df.log_Teff
+    logL1 = df.logL
 
-            end
-        end
-    end
+    fig = Figure()
+    ax = Axis(fig[1,1], xlabel="logT", ylabel="logL")
+
+    lines!(logT1, logL1)
+
+    ax.xreversed = true
+    pic_name = name_list[i]*".png"
+    save("../causa_results/results/new_models_pics/$(pic_name)", fig) 
+    fig
 end
-
-index_max_1 = argmax(array_of_differences_1)
-index_max_2 = argmax(array_of_differences_2)
-println(index_max_1)
-println(index_max_2)
-
-logT1 = model_set.models[array_of_models_for_ref_1[5]].df.log_Teff
-logL1 = model_set.models[array_of_models_for_ref_1[5]].df.logL
-logT2 = model_set.models[array_of_models_for_ref_2[5]].df.log_Teff
-logL2 = model_set.models[array_of_models_for_ref_2[5]].df.logL
-
-fig = Figure()
-ax = Axis(fig[1,1], xlabel="logT", ylabel="logL")
-
-lines!(logT1, logL1)
-lines!(logT2, logL2)
-
-ax.xreversed = true
-fig
 
 ##
 #EXTRA TEST WITH BROTT MODELS
 
 # code below can be used after the data has been downloaded
-
+#=
 model_set_brott = StarStats.load_brott_data("brott_models", metric, :lmc);
 ##
 
@@ -308,7 +301,7 @@ my_colors = evol_colors_brott
 append!(my_colors, ["pink"])
 append!(my_colors, ["blue"])
 
-#=
+
 leg = Legend(fig[1, 2],
     [PolyElement(color=color) for color in my_colors],
     labels,
@@ -317,6 +310,6 @@ leg = Legend(fig[1, 2],
     labelsize=12
 )
 save("testing_simpl.png", fig)
-=#
+
 fig
 =#

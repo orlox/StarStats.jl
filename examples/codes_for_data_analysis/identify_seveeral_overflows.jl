@@ -8,6 +8,18 @@ using Base.Filesystem
 using CairoMakie
 using Statistics
 
+function calulate_hight(h_donor)
+    max = maximum(h_donor.lg_mtransfer_rate)
+    min = minimum(h_donor.lg_mtransfer_rate)
+    if (max>0).&&(min >0)
+        height = (max - min)/2
+    else
+        height = (max + min)/2
+    end
+    return height
+
+end
+
 
 function identify_overflow(h_donor)
     overflow = []
@@ -15,10 +27,12 @@ function identify_overflow(h_donor)
     arr_stage = []
     stage = 0
     a = 0
+    height = calulate_hight(h_donor)
     for i in 1:length(h_donor.log_Teff)-1
         
         #if (h_donor.rl_relative_overflow_1[i] > -1e-4).&& (h_donor.rl_relative_overflow_1[i+1] > -1e-4)
-        if (h_donor.lg_mtransfer_rate[i]>-10) .&& (h_donor.lg_mtransfer_rate[i+1]>-10)
+        #if (h_donor.lg_mtransfer_rate[i]>-10) .&& (h_donor.lg_mtransfer_rate[i+1]>-10)
+        if (h_donor.lg_mtransfer_rate[i]>height) .&& (h_donor.lg_mtransfer_rate[i+1]>height)
               #overflow ends before end of track
             append!(overflow,i)
             if (h_donor.center_h1[i] > 1e-12)
@@ -28,12 +42,13 @@ function identify_overflow(h_donor)
             else
                 stage = 2 #case C (NO MS NO He)
             end
-        elseif (h_donor.lg_mtransfer_rate[i] < -11)
+        #elseif (h_donor.lg_mtransfer_rate[i] < -11)
+        elseif (h_donor.lg_mtransfer_rate[i] < height-1)
             continue
         else
             if length(overflow) == 0
                 continue
-            #println(string(Integer(length(arr_index)/2+1))*" OVERFLOW ENDED")
+                #println(string(Integer(length(arr_index)/2+1))*" OVERFLOW ENDED")
             else
                 append!(arr_index, overflow[1]) #index начала overflow
                 append!(arr_index, overflow[end]) #index конец overflow
@@ -45,7 +60,7 @@ function identify_overflow(h_donor)
         end
 
     end
-    if (a == 0) #this is for outflow once started and never ended
+    if length(overflow) > 0 #this is for outflow once started and never ended
         append!(arr_index, overflow[1]) #index начала overflow
         append!(arr_index, overflow[end]) #index конец overflow
         append!(arr_stage, stage) #stage начлаа overflow

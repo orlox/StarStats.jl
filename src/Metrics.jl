@@ -1,9 +1,40 @@
 # abstract metric
+"""
+    AbstractMetric
+
+Abstract type for metrics used to compute distances along evolutionary tracks in the `(logTeff, logL)` plane.
+
+Concrete subtypes must implement [`dist`]:
+
+    dist(sim1, sim2, index1, index2, metric)
+"""
 abstract type AbstractMetric end
 
+"""
+    EuclideanMetric <: AbstractMetric
+
+Euclidean distance metric in the `(logTeff, logL)` plane:
+``\\sqrt(\\Delta logTeff^{2} + \\Delta logL^{2})``.
+
+This is the default metric used by [`distance_along_curve!`].
+"""
 struct EuclideanMetric <: AbstractMetric
 end
 
+"""
+    dist(sim1::SimulationData, sim2::SimulationData, index1, index2,
+         metric::EuclideanMetric)
+
+Distance between two points on evolutionary tracks using the given `metric`.
+
+# Arguments
+- `sim1`, `sim2`: two [`SimulationData`] objects.
+- `index1`, `index2`: row indices into `sim1.df` and `sim2.df` respectively.
+- `metric`: an [`AbstractMetric`] instance (`EuclideanMetric`).
+
+# Returns
+A `Float64` distance.
+"""
 function dist(sim1::SimulationData, sim2::SimulationData, index1, index2, metric::EuclideanMetric)
     logTeff1 = sim1.df.logTeff[index1]
     logTeff2 = sim2.df.logTeff[index2]
@@ -13,6 +44,21 @@ function dist(sim1::SimulationData, sim2::SimulationData, index1, index2, metric
     return sqrt((logTeff1-logTeff2)^2 + (logL1-logL2)^2)
 end
 
+"""
+    distance_along_curve!(model::SimulationData, metric::AbstractMetric)
+
+Compute the cumulative distance along a single evolutionary track using
+`metric`, and store it as column `:distance` of `model.df`.
+
+Also computes the normalized distance`:x` — a linear coordinate stored as column `:x` of `model.df`.
+
+# Arguments
+- `model::SimulationData`: the model.
+- `metric::AbstractMetric`: the metric used to compute distances.
+
+# Returns
+`nothing`. Result is written into `model.df`.
+"""
 function distance_along_curve!(model::SimulationData, metric::METRIC) where{METRIC<:AbstractMetric}
     distance = zeros(size(model.df,1))
 

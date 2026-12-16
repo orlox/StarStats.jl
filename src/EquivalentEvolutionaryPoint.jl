@@ -2,10 +2,38 @@ export get_EEPs, get_secondary_EEP, compute_distance_and_EEPs!
 
 using DataFrames
 
+"""
+    get_EEPs(track, Xc_TAMS)
+
+An example of how to set EEPs.
+
+Compute the indices of Equivalent Evolutionary Points (EEPs) for a single
+stellar track.
+
+# Arguments
+- `track`: a data table (e.g. `DataFrame`) with columns `c_h1` (central hydrogen)
+  and `c_he4` (central helium).
+- `Xc_TAMS`: central hydrogen mass fraction defining the Terminal Age Main
+  Sequence (TAMS) point.
+
+# Returns
+A tuple `(EEPs, EEP_names)`:
+- `EEPs::Vector{Int}` — row indices of the six EEPs (`ZAMS`, `IAMS`, `TAMS`,
+  `RGBTip`, `ZACHeB`, `TACHeB`); missing EEPs are `0`.
+- `EEP_names::Vector{Symbol}` — names of the EEPs..
+"""
 function get_EEPs(track, Xc_TAMS)
     return get_EEPs_internal(track.c_h1, track.c_he4, size(track,1), Xc_TAMS)
 end
 
+"""
+    names_of_EEPs_single_star!()
+
+An example of names of EEPs.
+
+Return the list of EEP names for a single star track:
+`[:ZAMS, :IAMS, :TAMS, :RGBTip, :ZACHeB, :TACHeB]`.
+"""
 function names_of_EEPs_single_star!()
     names = [:ZAMS,
              :IAMS,
@@ -15,6 +43,20 @@ function names_of_EEPs_single_star!()
              :TACHe]
     return names
 end
+
+"""
+    get_EEPs_internal(central_h1, central_he4, nrows, Xc_TAMS)
+An example of set of EEPs.
+
+EEP finder for single star evolution.
+
+Scans `central_h1` and `central_he4` and returns the indices of the six EEPs
+(`ZAMS`, `IAMS`, `TAMS`, `RGBTip`, `ZACHeB`, `TACHeB`). If any EEP is not
+found, returns a vector of zeros together with the standard EEP names.
+
+# Returns
+A tuple `(EEPs, EEP_names)`.
+"""
 function get_EEPs_internal(central_h1, central_he4, nrows, Xc_TAMS)
     ZAMS_EEP = 0
     IAMS_EEP = 0
@@ -91,13 +133,26 @@ function get_EEPs_internal(central_h1, central_he4, nrows, Xc_TAMS)
     return EEPs, names_of_EEPs_single_star!()
 end
 
+
 """
-   compute_distance_and_EEPs
+    compute_distance_and_EEPs!(df::DataFrame; Xc_TAMS = 1e-10)
 
-Function 
+An example of [compute_distance_and_EEPs] function.
 
-# Fields: 
--   
+Compute EEPs, distances along the track, normalised disctance between EEPs `x`, and
+`dtdx` for a single model, and store them as columns of `df`.
+
+Mutates `df` in place, adding or overwriting:
+- `:distance` — cumulative Euclidean distance in the `(logTeff, logL)` space,
+- `:x` — normalised disctance between EEPs,
+- `:dtdx` — derivative of stellar age with respect to `x`.
+
+# Arguments
+- `df`: the model's data table with columns.
+- `Xc_TAMS`: central hydrogen mass fraction defining the TAMS point (default `1e-10`).
+
+# Returns
+A tuple `(EEPs, EEP_names)`.
 """
 function compute_distance_and_EEPs!(df::DataFrame; Xc_TAMS=1e-10)
 
@@ -159,9 +214,15 @@ end
 
 """
     check_names_of_EEPs(simplex, models)
-Checks the number of EEPs and their names. If any of these doesn't match it reurns 0 and doesn't reccomend interpolation.
-"""
 
+Check whether all vertices of `simplex` have compatible EEPs.
+
+Two models are considered incompatible if they have a different number of EEPs
+or their `EEP_names` differ at any position.
+
+# Returns
+`1` if all vertices are compatible, `0` otherwise.
+"""
 function check_names_of_EEPs(simplex, models)
 
     all_good = 1
