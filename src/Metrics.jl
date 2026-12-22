@@ -36,10 +36,18 @@ Distance between two points on evolutionary tracks using the given `metric`.
 A `Float64` distance.
 """
 function dist(sim1::SimulationData, sim2::SimulationData, index1, index2, metric::EuclideanMetric)
-    logTeff1 = sim1.df.logTeff[index1]
-    logTeff2 = sim2.df.logTeff[index2]
-    logL1 = sim1.df.logL[index1]
-    logL2 = sim2.df.logL[index2]
+    return _dist_internal(sim1.df.logTeff, sim2.df.logTeff,
+                            sim1.df.logL, sim2.df.logL,
+                            index1, index2, metric)
+end
+# internal "barrier" function to make things type stable
+function _dist_internal(logTeffs1, logTeffs2,
+                        logLs1, logLs2,
+                        index1, index2, metric::EuclideanMetric)
+    logTeff1 = logTeffs1[index1]
+    logTeff2 = logTeffs2[index2]
+    logL1 = logLs1[index1]
+    logL2 = logLs2[index2]
 
     return sqrt((logTeff1-logTeff2)^2 + (logL1-logL2)^2)
 end
@@ -76,9 +84,9 @@ function distance_along_curve!(model::SimulationData, metric::METRIC) where{METR
         end
         start_distance = model.df.distance[start_EEP]
         end_distance = model.df.distance[end_EEP]
-        for i in start_EEP:end_EEP
-            x[i] = (model.df.distance[i]-start_distance)/(end_distance-start_distance) + (j-1)
-        end
+        _set_normalized_dist_between_EEPs!(x,model.df.distance,
+                                            start_EEP, end_EEP, j,
+                                            start_distance, end_distance)
     end
     for i in size(model.df,1):-1:1
         if x[i] > 0
@@ -87,4 +95,11 @@ function distance_along_curve!(model::SimulationData, metric::METRIC) where{METR
         end
     end
     model.df[!,:x] = x   
+end
+function _set_normalized_dist_between_EEPs!(x, distance,
+                                                start_EEP, end_EEP, j,
+                                                start_distance, end_distance)
+    for i in start_EEP:end_EEP
+        x[i] = (distance[i]-start_distance)/(end_distance-start_distance) + (j-1)
+    end
 end

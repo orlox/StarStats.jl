@@ -5,7 +5,7 @@ makedocs(
     sitename = "StarStats",
      authors="Pablo Marchant <pablo.marchant@ugent.be>, Alina Istrate, Polina Smirnova <polina.smirnova@ugent.be>",
          repo="https://github.com/orlox/StarStats.jl/blob/{commit}{path}#{line}",
-    format = Documenter.HTML(),
+    format = Documenter.HTML(sidebar_sitename=false),
     modules = [StarStats],
     pages=[
         "Home" => "index.md",
