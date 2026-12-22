@@ -72,6 +72,7 @@ function StellarModelSet(inputs, input_names, path_constructor, dataframe_loader
     all_good = 1
     check_interpolation = zeros(Bool,length(simplex_interpolant.simplexes))
    
+    # for each simplex, verify if all vertices share all EEPS which means they are safe to interpolate
     for i in eachindex(simplex_interpolant.simplexes)
         simplex = simplex_interpolant.simplexes[i]
         all_good = check_names_of_EEPs(simplex, models)
