@@ -1,2 +1,6 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+StarStats = "3d48db48-6773-11ed-1a7e-43a2532b2fa8"
+
+[sources]
+StarStats = {path = ".."}
