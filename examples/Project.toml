@@ -10,4 +10,4 @@ StarStats = "3d48db48-6773-11ed-1a7e-43a2532b2fa8"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-StarStats = {path = "/Users/posmirno/StarStats.jl"}
+StarStats = {path = ".."}
