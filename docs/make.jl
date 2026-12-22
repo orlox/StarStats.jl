@@ -15,7 +15,7 @@ makedocs(
             "SimulationData.md",
             "StellarModelGrid.md",
             "SimplexInterpolation.md",
-            "StellarModelSet.md"
+            "StellarModelSet.md",
 	    "Metrics.md",
         ]
     ]
